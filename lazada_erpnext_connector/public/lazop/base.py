@@ -84,13 +84,15 @@ def mixStr(pstr):
     else:
         return str(pstr)
 
-def logApiError(appkey, sdkVersion, requestUrl, code, message):
+def logApiError(sdkVersion, apiName, code, message):
+    # Never pass the request URL or parameters here: they carry the app key,
+    # signature, authorization code and access/refresh tokens.
     localIp = socket.gethostbyname(socket.gethostname())
     platformType = platform.platform()
-    logger.error("%s^_^%s^_^%s^_^%s^_^%s^_^%s^_^%s^_^%s" % (
-        appkey, sdkVersion,
+    logger.error("%s^_^%s^_^%s^_^%s^_^%s^_^%s^_^%s" % (
+        sdkVersion,
         time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
-        localIp, platformType, requestUrl, code, message))
+        localIp, platformType, apiName, code, message))
 
 class LazopRequest(object):
     def __init__(self,api_pame,http_method = 'POST'):
@@ -154,18 +156,13 @@ class LazopClient(object):
 
         api_url = "%s%s" % (self._server_url,request._api_pame)
 
-        full_url = api_url + "?";
-        for key in sign_parameter:
-            full_url += key + "=" + str(sign_parameter[key]) + "&";
-        full_url = full_url[0:-1]
-
         try:
             if(request._http_method == 'POST' or len(request._file_params) != 0) :
                 r = requests.post(api_url,sign_parameter,files=request._file_params, timeout=self._timeout)
             else:
                 r = requests.get(api_url,sign_parameter, timeout=self._timeout)
         except Exception as err:
-            logApiError(self._app_key, P_SDK_VERSION, full_url, "HTTP_ERROR", str(err))
+            logApiError(P_SDK_VERSION, request._api_pame, "HTTP_ERROR", type(err).__name__)
             raise err
 
         response = LazopResponse()
@@ -182,10 +179,10 @@ class LazopClient(object):
             response.request_id = jsonobj[P_REQUEST_ID]
 
         if response.code is not None and response.code != "0":
-            logApiError(self._app_key, P_SDK_VERSION, full_url, response.code, response.message)
+            logApiError(P_SDK_VERSION, request._api_pame, response.code, response.message)
         else:
             if(self.log_level == P_LOG_LEVEL_DEBUG or self.log_level == P_LOG_LEVEL_INFO):
-                logApiError(self._app_key, P_SDK_VERSION, full_url, "", "")
+                logApiError(P_SDK_VERSION, request._api_pame, "", "")
 
         response.body = jsonobj
 
