@@ -19,6 +19,9 @@ from os.path import expanduser
 import socket
 import platform
 from datetime import datetime
+import re
+import binascii
+from urllib.parse import quote
 from frappe.utils import now,getdate,add_days
 from frappe import enqueue
 from lazada_erpnext_connector.utils.lazada_utils import LazopClient,LazopRequest,LazopResponse
@@ -377,16 +380,14 @@ class Authentication(object):
         self.callback_url = frappe.db.get_value("Lazada Settings",None,"callback_url")
         
         
-    def get_code(self):
-        res = frappe.db.get_value("Lazada Settings",None,"code")
-        # res = requests.get("https://auth.lazada.com/oauth/authorize?response_type=code&force_auth=true&redirect_uri={call_back_url}&client_id={appkey}".format(call_back_url=self.callback_url,appkey=self.api_key))
-        # frappe.msgprint(str(res))
-        return res
-
     def get_access_token(self):
+        code = take_authorized_code()
+        if not code:
+            frappe.msgprint("No verified Lazada authorization found. Please click Authorize Lazada and approve access first.")
+            return
         client = LazopClient("https://auth.lazada.com/rest", self.api_key ,self.api_secret)
         request = LazopRequest('/auth/token/create')
-        request.add_api_param("code", self.get_code())
+        request.add_api_param("code", code)
         response = client.execute(request)
         # frappe.msgprint(str(response.body))
         if response.body['code'] != '0':
@@ -411,6 +412,100 @@ class Authentication(object):
             frappe.msgprint("Access Token has been refreshed successfully. Please Reload Page!")
         else:
             frappe.msgprint("Error Occured While Refreshing Acces token.")
+
+# *********************************************************************************************************************
+# OAuth Authorization
+# *********************************************************************************************************************
+
+LAZADA_AUTHORIZE_URL = "https://auth.lazada.com/oauth/authorize"
+OAUTH_STATE_TTL_SECONDS = 600
+OAUTH_STATE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+OAUTH_ROLE = "System Manager"
+
+# Pending state and bound code are stored as HMACs keyed with the app secret, so
+# writing these fields directly (without the secret) can never authorize a code.
+def _oauth_signature(purpose, value):
+    secret = get_pw("Lazada Settings","api_secret")
+    if not secret:
+        frappe.throw("Please set the Lazada API Secret before authorizing Lazada.")
+    message = "lazada-oauth:{0}:{1}".format(purpose, value)
+    return hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+def _signature_matches(expected, purpose, value):
+    if not expected:
+        return False
+    try:
+        actual = _oauth_signature(purpose, value)
+    except Exception:
+        return False
+    return hmac.compare_digest(str(expected), actual)
+
+def lazada_authorize_url(state):
+    api_key = frappe.db.get_value("Lazada Settings",None,"api_key") or ""
+    callback_url = frappe.db.get_value("Lazada Settings",None,"callback_url") or ""
+    return "{0}?response_type=code&force_auth=true&redirect_uri={1}&client_id={2}&state={3}".format(
+        LAZADA_AUTHORIZE_URL,
+        quote(callback_url, safe=":/"),
+        quote(api_key, safe=""),
+        quote(state, safe=""),
+    )
+
+def begin_lazada_authorization(state=None):
+    if state is None:
+        state = binascii.hexlify(os.urandom(32)).decode("ascii")
+    elif not isinstance(state, str) or not OAUTH_STATE_PATTERN.match(state):
+        frappe.throw("Invalid Lazada authorization state.")
+    expires = int(time.time()) + OAUTH_STATE_TTL_SECONDS
+    frappe.db.set_value("Lazada Settings",None,"oauth_state",_oauth_signature("state", "{0}:{1}".format(expires, state)))
+    frappe.db.set_value("Lazada Settings",None,"oauth_state_expires",expires)
+    frappe.db.set_value("Lazada Settings",None,"authorized_code","")
+    frappe.db.set_value("Lazada Settings",None,"authorized_code_signature","")
+    return lazada_authorize_url(state)
+
+def accept_lazada_callback(code, state, roles):
+    if OAUTH_ROLE not in (roles or []):
+        return False
+    if not isinstance(code, str) or not code or not isinstance(state, str) or not state:
+        return False
+    stored = frappe.db.get_value("Lazada Settings",None,"oauth_state")
+    try:
+        expires = int(frappe.db.get_value("Lazada Settings",None,"oauth_state_expires") or 0)
+    except (TypeError, ValueError):
+        expires = 0
+    if not _signature_matches(stored, "state", "{0}:{1}".format(expires, state)):
+        return False
+    frappe.db.set_value("Lazada Settings",None,"oauth_state","")
+    frappe.db.set_value("Lazada Settings",None,"oauth_state_expires",0)
+    if expires < time.time():
+        return False
+    frappe.db.set_value("Lazada Settings",None,"authorized_code",code)
+    frappe.db.set_value("Lazada Settings",None,"authorized_code_signature",_oauth_signature("code", code))
+    return True
+
+def take_authorized_code():
+    code = frappe.db.get_value("Lazada Settings",None,"authorized_code")
+    signature = frappe.db.get_value("Lazada Settings",None,"authorized_code_signature")
+    frappe.db.set_value("Lazada Settings",None,"authorized_code","")
+    frappe.db.set_value("Lazada Settings",None,"authorized_code_signature","")
+    if not code or not _signature_matches(signature, "code", code):
+        return None
+    return code
+
+@frappe.whitelist()
+def start_lazada_authorization(state):
+    # Must be a CSRF-checked POST: a state chosen by a link would let its author pass the callback check.
+    if not frappe.request or frappe.request.method != "POST":
+        frappe.throw("Lazada authorization must be started from the Lazada Settings form.", frappe.PermissionError)
+    frappe.only_for(OAUTH_ROLE)
+    return begin_lazada_authorization(state)
+
+@frappe.whitelist()
+def lazada_callback(code=None, state=None, **kwargs):
+    from frappe.utils import get_url_to_form
+    if not accept_lazada_callback(code, state, frappe.get_roles()):
+        frappe.throw("Lazada authorization could not be verified. Please click Authorize Lazada on the Lazada Settings form again.", frappe.PermissionError)
+    frappe.local.response["type"] = "redirect"
+    frappe.local.response["location"] = get_url_to_form("Lazada Settings", "Lazada Settings")
 
 # *********************************************************************************************************************
 # FunctionS called By Scheduler

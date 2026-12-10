@@ -8,9 +8,12 @@
      "api_key",
      "api_secret",
      "column_break_4",
-     "code",
      "callback_url",
      "authorize_lazada",
+     "oauth_state",
+     "oauth_state_expires",
+     "authorized_code",
+     "authorized_code_signature",
      "section_break_7",
      "access_token",
      "refresh_token",
@@ -56,14 +59,42 @@
       "label": "API Secret"
      },
      {
+      "description": "Set this, and the Callback URL of your Lazada app, to https://your-site/api/method/lazada_erpnext_connector.lazada_erpnext_connector.doctype.lazada_settings.lazada_settings.lazada_callback",
       "fieldname": "callback_url",
       "fieldtype": "Data",
       "label": "Callback URL"
      },
      {
-      "fieldname": "code",
+      "fieldname": "oauth_state",
       "fieldtype": "Data",
-      "label": "Code"
+      "hidden": 1,
+      "label": "OAuth State",
+      "no_copy": 1,
+      "read_only": 1
+     },
+     {
+      "fieldname": "oauth_state_expires",
+      "fieldtype": "Int",
+      "hidden": 1,
+      "label": "OAuth State Expires",
+      "no_copy": 1,
+      "read_only": 1
+     },
+     {
+      "fieldname": "authorized_code",
+      "fieldtype": "Small Text",
+      "hidden": 1,
+      "label": "Authorized Code",
+      "no_copy": 1,
+      "read_only": 1
+     },
+     {
+      "fieldname": "authorized_code_signature",
+      "fieldtype": "Data",
+      "hidden": 1,
+      "label": "Authorized Code Signature",
+      "no_copy": 1,
+      "read_only": 1
      },
      {
       "fieldname": "url",
@@ -249,7 +280,7 @@
      }
     ],
     "issingle": 1,
-    "modified": "2021-01-04 20:30:01.268501",
+    "modified": "2026-12-10 03:30:00.000000",
     "modified_by": "Administrator",
     "module": "Lazada ERPNext Connector",
     "name": "Lazada Settings",
