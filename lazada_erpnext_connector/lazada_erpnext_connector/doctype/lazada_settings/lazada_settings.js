@@ -17,11 +17,34 @@ frappe.ui.form.on('Lazada Settings', {
 		}
 	},
 	authorize_lazada:function(frm){
-		var auth_url = "https://auth.lazada.com/oauth/authorize?response_type=code&force_auth=true&redirect_uri="+frm.doc.callback_url+"&client_id="+frm.doc.api_key
-		console.log(location.origin)
-		window.open(auth_url);
+		var state = new_oauth_state();
+		return frappe.call({
+			method: "lazada_erpnext_connector.lazada_erpnext_connector.doctype.lazada_settings.lazada_settings.start_lazada_authorization",
+			args: { state: state }
+		}).then(function() {
+			var auth_url = "https://auth.lazada.com/oauth/authorize?response_type=code&force_auth=true"
+				+ "&redirect_uri=" + encodeURIComponent(frm.doc.callback_url || "")
+				+ "&client_id=" + encodeURIComponent(frm.doc.api_key || "")
+				+ "&state=" + encodeURIComponent(state);
+			window.open(auth_url);
+		});
 	}
 });
+
+function new_oauth_state(){
+	var bytes = new Uint8Array(32);
+	var cryptoObj = window.crypto || window.msCrypto;
+	if (cryptoObj && cryptoObj.getRandomValues) {
+		cryptoObj.getRandomValues(bytes);
+	} else {
+		for (var i = 0; i < bytes.length; i++) {
+			bytes[i] = Math.floor(Math.random() * 256);
+		}
+	}
+	return Array.prototype.map.call(bytes, function(b) {
+		return ("0" + b.toString(16)).slice(-2);
+	}).join("");
+}
 
 function check_date(from_date,to_date){
 	if(from_date > to_date){
